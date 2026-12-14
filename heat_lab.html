@@ -1,0 +1,830 @@
+<title>酒精燈加熱實驗</title>
+<meta name="claude:search" content="互動式的國中自然科實驗操作測驗：在畫出來的實驗桌上，用滑鼠或手指操作酒精燈、燈帽、點火器、試管夾與試管，把試管裡的水加熱到沸騰後安全熄火。過程中會出現酒精不足、管口朝向同學、桌面酒精起火等狀況，結束後顯示操作時間軸與可複製的紀錄。類似虛擬實驗室或實驗模擬遊戲。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a school lab exercise, calm and clear
+   IDEA a real lab bench seen from the side, every piece of equipment drawn and handled directly
+   PICTURE the bench itself, 1024x600 canvas scaled to the window, mouse drags the equipment
+   COLOUR deep lab-teal ground around the stage, sage wall, oak table, amber for actions
+   TYPE Noto Sans TC throughout (the device used the same face)
+   LAYOUT laptop: stage as large as the window allows, a thin settings strip under it; phone: same order, stacked */
+:root{color-scheme:dark;--bg:#13282b;--panel:#1c3639;--line:#2f4f52;--ink:#e6efec;--quiet:#9fb7b2;--amber:#f2a33a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip;padding-block:14px 28px;padding-left:max(2vw,16px,env(safe-area-inset-left,0px));padding-right:max(2vw,16px,env(safe-area-inset-right,0px))}
+.stage{width:min(100%,calc((100svh - 108px) * 1.7067));aspect-ratio:1024/600;margin-inline:auto;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+#cv{display:block;width:100%;height:100%;touch-action:none;user-select:none}
+.bar{width:min(100%,calc((100svh - 108px) * 1.7067));min-width:min(100%,340px);margin:10px auto 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+.bar label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer}
+.bar input[type=checkbox]{width:18px;height:18px;accent-color:var(--amber)}
+.bar select{font:inherit;font-size:15px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+.note{color:var(--quiet);font-size:13px;margin-left:auto}
+#rec{width:min(100%,calc((100svh - 108px) * 1.7067));min-width:min(100%,340px);margin:14px auto 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.rechead{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.rechead h2{font-size:16px;font-weight:600;margin:0;margin-right:auto}
+#rec button{font:inherit;font-size:15px;font-weight:600;background:var(--amber);color:#1c282a;border:0;border-radius:8px;padding:7px 16px;cursor:pointer}
+#rec button:focus-visible,.bar input:focus-visible,.bar select:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+#copied{color:var(--quiet);font-size:13px}
+#csv{width:100%;height:160px;margin-top:10px;background:#10211f;color:var(--ink);border:1px solid var(--line);border-radius:6px;font:13px/1.5 ui-monospace,Consolas,monospace;padding:8px;resize:vertical}
+</style>
+
+<div class="stage"><canvas id="cv" aria-label="酒精燈加熱實驗的實驗桌，用滑鼠拖曳器材操作"></canvas></div>
+<div class="bar">
+  <label><input type="checkbox" id="optHints" checked>危險提醒</label>
+  <label><input type="checkbox" id="optProgress" checked>進度訊息</label>
+  <label><input type="checkbox" id="optFire" checked>桌面起火狀況</label>
+  <label>酒精不足機率
+    <select id="optLow"><option value="0">0%</option><option value="50" selected>50%</option><option value="100">100%</option></select>
+  </label>
+  <span class="note">設定在下次按「開始」時生效</span>
+</div>
+<section id="rec" hidden>
+  <div class="rechead"><h2>操作紀錄（CSV，可貼到 Excel）</h2><span id="copied"></span><button id="copy" type="button">複製紀錄</button></div>
+  <textarea id="csv" readonly></textarea>
+</section>
+
+<script>
+{
+// ---------------- 畫面與座標 ----------------
+const W = 1024, H = 600, HEADER_H = 60, TABLE_Y = 470;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+const S = 24, M = 28, L = 40;
+
+const C = {
+  wall:'#dee6e2', wallLine:'#d2dcd7', table:'#aa7c52', tableTop:'#c49466', tableDark:'#8c623e',
+  header:'#1f3a3d', ink:'#1c282a', sub:'#546865', white:'#ffffff', black:'#000000',
+  glass:'#d6e8ee', glassEdge:'#6e8c96', alcohol:'#8cc4e8', water:'#60a0de', metal:'#969ca2',
+  metalDark:'#60666c', wick:'#f0ece0', flameOut:'#ffa828', flameMid:'#ffd65a', flameIn:'#4678ff',
+  wood:'#cea468', woodDark:'#a07846', cloth:'#487096', clothDark:'#345678', lighter:'#545c64',
+  red:'#ce3e32', amber:'#f2a33a', ok:'#269662', panel:'#ecf2ef', shirt:'#4678aa', skin:'#eec6a8',
+  hair:'#362a24', label:'#fceed6', problem:'#c47814', resultBg:'#d6e0db', stop:'#b84238'
+};
+
+const LAMP_X = 512, WICK_TOP_Y = 346, RACK_X = 860, TUBE_M_Y = 236, TUBE_B_Y = 446;
+const TUBE_L = 210, TUBE_R = 13, HANDLE_LEN = 140, FIRE_X = 412;
+const TILT = 50 * Math.PI / 180;
+const GRIP_MIN = 15, GRIP_MAX = 45;
+const HEAT_PT = {x:LAMP_X, y:292};
+const HOME = {bottle:{x:70,y:424}, lighter:{x:182,y:456}, cloth:{x:300,y:460}, holder:{x:705,y:460}, beaker:{x:975,y:440}};
+const CAP_ON = {x:LAMP_X, y:352}, FLIP_BTN = {x:RACK_X + 46, y:214};
+const BTN_STOP = {x:918,y:10,w:90,h:40}, TOAST_R = {x:262,y:68,w:500,h:46};
+const BTN_START = {x:392,y:380,w:240,h:80}, BTN_RESTART = {x:804,y:520,w:190,h:66};
+const PG_PREV = {x:520,y:520,w:120,h:52}, PG_NEXT = {x:660,y:520,w:120,h:52};
+
+const hit = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const now = () => performance.now();
+
+// ---------------- 設定（記住在這台電腦上） ----------------
+const opt = {hints:document.getElementById('optHints'), progress:document.getElementById('optProgress'),
+             fire:document.getElementById('optFire'), low:document.getElementById('optLow')};
+try {
+  const s = JSON.parse(localStorage.getItem('heatlab-opts') || 'null');
+  if (s) { opt.hints.checked = s.h; opt.progress.checked = s.p; opt.fire.checked = s.f; opt.low.value = String(s.l); }
+} catch (e) {}
+const saveOpts = () => { try { localStorage.setItem('heatlab-opts', JSON.stringify({h:opt.hints.checked, p:opt.progress.checked, f:opt.fire.checked, l:+opt.low.value})); } catch (e) {} };
+Object.values(opt).forEach(el => el.addEventListener('change', saveOpts));
+
+// ---------------- 操作紀錄 ----------------
+const EV = {START:0,CAP_OFF:1,CAP_ON:2,REFILL:3,REFILL_LIT:4,LIGHT:5,LIGHT_LOW:6,HAND_TUBE:7,HOLDER_ON:8,FLIP:9,
+  PICK_TUBE:10,PLACE_TUBE:11,HEAT_START:12,PREHEAT_OK:13,NO_PREHEAT:14,MOUTH_TO_PEER:15,BOIL:16,OVERHEAT:17,
+  FIRE:18,FIRE_WATER:19,FIRE_CLOTH_PICK:20,FIRE_OUT:21,MOVE_LIT_LAMP:22,EXTINGUISH:23,FINISH:24,STOPPED:25};
+const EV_TEXT = ['開始實驗','取下燈帽','蓋上燈帽','補充酒精','燃燒中添加酒精（危險）','點燃酒精燈','酒精不足就點火',
+  '嘗試徒手拿試管','試管夾夾在距管口 {v}% 處','調整試管方向','拿起試管','放回試管架','開始加熱',
+  '來回移動預熱 {v} 次','未先預熱就集中加熱','加熱時管口朝向同學','水沸騰','沸騰後仍持續加熱',
+  '狀況：桌面酒精起火','用水澆酒精火（火勢變大）','拿起濕抹布','用濕抹布撲滅火焰','試圖移動燃燒中的酒精燈',
+  '用燈帽蓋熄火焰','完成實驗','中途結束'];
+const K_NORMAL = 0, K_ERROR = 1, K_PROBLEM = 2, K_INFO = 3;
+const evKind = e => {
+  if ([EV.REFILL_LIT,EV.LIGHT_LOW,EV.HAND_TUBE,EV.NO_PREHEAT,EV.MOUTH_TO_PEER,EV.OVERHEAT,EV.FIRE_WATER,EV.MOVE_LIT_LAMP].includes(e.type)) return K_ERROR;
+  if (e.type === EV.HOLDER_ON) return (e.val >= GRIP_MIN && e.val <= GRIP_MAX) ? K_NORMAL : K_ERROR;
+  if ([EV.FIRE,EV.FIRE_CLOTH_PICK,EV.FIRE_OUT].includes(e.type)) return K_PROBLEM;
+  if ([EV.START,EV.FINISH,EV.STOPPED].includes(e.type)) return K_INFO;
+  return K_NORMAL;
+};
+const evText = e => EV_TEXT[e.type].replace('{v}', e.val);
+
+// ---------------- 狀態 ----------------
+const MODE_READY = 0, MODE_PLAY = 1, MODE_RESULT = 2;
+let mode = MODE_READY, startMs = 0;
+let st = {};
+let evs = [], lastEvTime = {}, resultPage = 0;
+const elapsed = () => now() - startMs;
+
+function logEv(t, val = 0, throttle = 0) {
+  const ms = elapsed();
+  if (throttle && lastEvTime[t] != null && ms - lastEvTime[t] < throttle) return;
+  lastEvTime[t] = ms;
+  if (evs.length < 300) evs.push({t:ms, type:t, val:val});
+}
+const hasEv = t => evs.some(e => e.type === t);
+
+let toast = '', toastUntil = 0, toastColor = C.red;
+function showToast(msg) { if (!st.hints) return; toast = msg; toastColor = C.red; toastUntil = now() + 2200; }
+function showProgress(msg) { if (!st.progress) return; toast = msg; toastColor = C.ok; toastUntil = now() + 3500; }
+
+// ---------------- 繪圖工具 ----------------
+function box(cx, cy, hx, hy, r, fill, a = 1) {
+  ctx.globalAlpha = a; ctx.fillStyle = fill; ctx.beginPath();
+  ctx.roundRect(cx - hx, cy - hy, hx * 2, hy * 2, Math.min(r, hx, hy)); ctx.fill(); ctx.globalAlpha = 1;
+}
+function circ(cx, cy, r, fill, a = 1) {
+  ctx.globalAlpha = a; ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(cx, cy, Math.max(r, 0.1), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+}
+function capsule(a, b, r, col, al = 1) {
+  ctx.globalAlpha = al; ctx.strokeStyle = col; ctx.lineWidth = r * 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.globalAlpha = 1;
+}
+function text(s, x, yTop, size, col, align = 'left', weight = 500) {
+  ctx.font = `${weight} ${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(s, x, yTop + size * 1.12);
+}
+function textMid(s, cx, cy, size, col, weight = 500) {
+  ctx.font = `${weight} ${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(s, cx, cy + size * 0.04);
+}
+function button(r, label, fill, col, size) {
+  box(r.x + r.w / 2, r.y + r.h / 2 + 4, r.w / 2, r.h / 2, 14, C.black, 0.2);
+  box(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 14, fill);
+  textMid(label, r.x + r.w / 2, r.y + r.h / 2, size, col);
+}
+// 火焰：底部圓、頂端尖
+function flameShape(bx, by, Hh, Ww, sway, col, a) {
+  const pts = [];
+  for (let i = 0; i <= 28; i++) {
+    const t = -0.2 + 1.2 * i / 28, k = (t + 0.2) / 1.2;
+    pts.push([bx + sway * t * t, by - t * Hh, Ww * 2.9 * Math.sqrt(k) * Math.pow(1 - k, 1.3)]);
+  }
+  ctx.globalAlpha = a; ctx.fillStyle = col; ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(p[0] - p[2], p[1]) : ctx.moveTo(p[0] - p[2], p[1]));
+  for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0] + pts[i][2], pts[i][1]);
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+const fmtClock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${Math.floor(ms / 100) % 10}`;
+const fmtSec = ms => ms < 60000 ? `${(ms / 1000).toFixed(1)} 秒` : `${Math.floor(ms / 60000)} 分 ${((ms % 60000) / 1000).toFixed(1)} 秒`;
+
+// ---------------- 器材 ----------------
+function drawLamp() {
+  const cx = LAMP_X;
+  box(cx, 474, 70, 6, 4, C.black, 0.2);
+  box(cx, 430, 64, 42, 28, C.glassEdge, 0.8);
+  box(cx, 430, 61, 39, 25, C.glass, 0.87);
+  const level = 466 - (st.alcoholLow ? 0.14 : 0.6) * 72;
+  ctx.save(); ctx.beginPath(); ctx.roundRect(cx - 58, 394, 116, 72, 22); ctx.clip();
+  ctx.globalAlpha = 0.73; ctx.fillStyle = C.alcohol; ctx.fillRect(cx - 60, level, 120, 470 - level); ctx.restore(); ctx.globalAlpha = 1;
+  box(cx - 34, 418, 6, 16, 6, C.white, 0.4);
+  box(cx, 381, 21, 12, 4, C.glassEdge, 0.8);
+  box(cx, 381, 18, 10, 3, C.glass, 0.87);
+  box(cx, 368, 17, 5, 2, C.metal);
+  box(cx, 356, 4, 10, 2, C.wick);
+  box(cx, 347, 4, 2, 1, C.metalDark, 0.67);
+}
+function drawCap(cx, cy) {
+  box(cx, cy, 25, 23, 15, C.glassEdge, 0.8);
+  box(cx, cy + 1, 22, 21, 13, '#c8dce4', 0.8);
+  box(cx - 10, cy - 4, 4, 10, 4, C.white, 0.47);
+}
+function drawLighter(x, y, active) {
+  capsule({x:x - 60, y}, {x:x + 38, y}, 9, C.lighter);
+  capsule({x:x - 58, y:y - 2}, {x:x - 10, y:y - 2}, 5, '#788088');
+  capsule({x:x + 38, y}, {x:x + 66, y}, 3, C.metal);
+  box(x - 20, y + 10, 8, 5, 2, C.red);
+  if (active) { flameShape(x + 70, y + 2, 20, 5, 0, C.flameOut, 0.8); flameShape(x + 70, y + 2, 9, 2.5, 0, C.flameIn, 0.73); }
+}
+function drawBottle(x, y) {
+  box(x, y + 46, 34, 4, 3, C.black, 0.2);
+  box(x, y, 31, 44, 10, C.glassEdge, 0.8);
+  box(x, y, 28, 41, 8, C.glass, 0.87);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x - 26, y - 39, 52, 78, 7); ctx.clip();
+  ctx.globalAlpha = 0.67; ctx.fillStyle = C.alcohol; ctx.fillRect(x - 28, y - 18, 56, 60); ctx.restore(); ctx.globalAlpha = 1;
+  box(x, y + 8, 26, 16, 3, C.white);
+  textMid('酒精', x, y + 8, 21, C.ink);
+  box(x, y - 52, 10, 10, 3, C.glassEdge, 0.87);
+  box(x, y - 67, 5, 7, 2, C.metalDark);
+}
+function drawBeaker(x, y) {
+  box(x, y + 32, 32, 4, 3, C.black, 0.2);
+  box(x, y, 30, 31, 4, C.glassEdge, 0.8);
+  box(x, y, 27, 29, 3, C.glass, 0.8);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x - 26, y - 28, 52, 56, 3); ctx.clip();
+  ctx.globalAlpha = 0.67; ctx.fillStyle = C.water; ctx.fillRect(x - 28, y - 6, 56, 40); ctx.restore(); ctx.globalAlpha = 1;
+  textMid('水', x, y + 4, S, C.white);
+  box(x - 30, y - 30, 6, 3, 2, C.glassEdge, 0.8);
+}
+function drawCloth(x, y) {
+  box(x, y + 9, 42, 3, 2, C.black, 0.2);
+  box(x, y, 40, 10, 4, C.cloth);
+  for (let k = -1; k <= 1; k++) box(x + k * 24, y, 3, 9, 1, C.clothDark);
+  circ(x + 30, y + 13, 2.5, C.water, 0.8);
+  circ(x - 18, y + 14, 2, C.water, 0.8);
+}
+function drawHolderLoose(x, y) {
+  box(x, y + 8, 70, 3, 2, C.black, 0.2);
+  box(x - 10, y, 58, 7, 4, C.wood);
+  box(x - 10, y - 2, 56, 2, 1, C.woodDark, 0.67);
+  box(x + 52, y, 12, 9, 3, C.metal);
+  box(x + 62, y, 4, 10, 2, C.metalDark);
+}
+// 試管的形狀：B = 底部圓弧中心，M = 管口
+function tubePath(B, Mo, r) {
+  const len = dist(B, Mo), a = Math.atan2(Mo.y - B.y, Mo.x - B.x);
+  ctx.save(); ctx.translate(B.x, B.y); ctx.rotate(a); ctx.beginPath();
+  ctx.arc(0, 0, r, Math.PI / 2, Math.PI * 1.5); ctx.lineTo(len, -r); ctx.lineTo(len, r); ctx.closePath(); ctx.restore();
+}
+function waterLevel(B, Mo) {
+  const uy = (Mo.y - B.y) / dist(B, Mo);
+  return B.y + (TUBE_R - 3) - 74 * Math.abs(uy) - 6;
+}
+function drawTubeBody(B, Mo) {
+  tubePath(B, Mo, TUBE_R); ctx.globalAlpha = 0.73; ctx.fillStyle = C.glassEdge; ctx.fill();
+  tubePath(B, Mo, TUBE_R - 2.5); ctx.globalAlpha = 0.67; ctx.fillStyle = C.glass; ctx.fill(); ctx.globalAlpha = 1;
+  const ys = waterLevel(B, Mo);
+  ctx.save(); tubePath(B, Mo, TUBE_R - 3); ctx.clip();
+  ctx.globalAlpha = 0.67; ctx.fillStyle = C.water; ctx.fillRect(0, ys, W, H); ctx.restore(); ctx.globalAlpha = 1;
+  const len = dist(B, Mo), ux = (Mo.x - B.x) / len, uy = (Mo.y - B.y) / len;
+  capsule({x:Mo.x + uy * 15, y:Mo.y - ux * 15}, {x:Mo.x - uy * 15, y:Mo.y + ux * 15}, 2, C.glassEdge, 0.87);
+}
+function drawTubeFx(B, Mo, t) {
+  const len = dist(B, Mo), ux = (Mo.x - B.x) / len, uy = (Mo.y - B.y) / len, ys = waterLevel(B, Mo);
+  if (st.temp > 70) {
+    const n = Math.floor((st.temp - 70) / 5) + 1;
+    for (let i = 0; i < n; i++) {
+      let h = (Math.imul(i, 2654435761) ^ (Math.floor(t / 90) + i * 7)) >>> 0;
+      h = (Math.imul(h, 1103515245) + 12345) >>> 0;
+      const along = 8 + (h % 50), side = ((h >>> 8) % 13) - 6;
+      const px = B.x + ux * along - uy * side, py = B.y + uy * along + ux * side;
+      if (py > ys + 3) circ(px, py, 1.8 + ((h >>> 16) % 3) * (st.temp > 92 ? 1 : 0.5), C.white, 0.8);
+    }
+  }
+  if (st.temp >= 95) {
+    for (let i = 0; i < 4; i++) {
+      const ph = ((Math.floor(t / 30) + i * 25) % 100) / 100;
+      circ(Mo.x + ux * 10 + Math.sin(ph * 6 + i) * 6, Mo.y + uy * 10 - ph * 55, 7 + ph * 10, '#a8bac2', 0.73 * (1 - ph));
+    }
+  }
+}
+function drawHolderOn(G, hx, hy) {
+  const a = {x:G.x + hx * 18, y:G.y + hy * 18}, b = {x:G.x + hx * HANDLE_LEN, y:G.y + hy * HANDLE_LEN};
+  capsule(a, b, 7, C.wood);
+  capsule({x:a.x - hy * 3, y:a.y + hx * 3}, {x:b.x - hy * 3, y:b.y + hx * 3}, 1.5, C.woodDark, 0.6);
+  capsule({x:G.x - hx * 14, y:G.y - hy * 14}, {x:G.x + hx * 20, y:G.y + hy * 20}, 6, C.metal);
+  circ(G.x + hx * 26, G.y + hy * 26, 6, C.metalDark);
+}
+function drawRackBack() {
+  box(RACK_X - 57, 392, 5, 62, 2, C.woodDark);
+  box(RACK_X + 57, 392, 5, 62, 2, C.woodDark);
+  box(RACK_X, 461, 72, 9, 3, C.wood);
+  box(RACK_X, 336, 72, 8, 3, C.wood);
+  box(RACK_X, 334, 16, 3, 2, '#6e5032');
+}
+function drawFlipButton(cx, cy) {
+  circ(cx, cy + 2, 23, C.black, 0.2);
+  circ(cx, cy, 22, C.white);
+  ctx.strokeStyle = C.shirt; ctx.lineWidth = 5; ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.arc(cx, cy, 11, 0.9, Math.PI * 2 - 0.3); ctx.stroke();
+  const ax = cx + 11 * Math.cos(-0.3), ay = cy + 11 * Math.sin(-0.3);
+  ctx.fillStyle = C.shirt; ctx.beginPath(); ctx.moveTo(ax - 7, ay + 1); ctx.lineTo(ax + 7, ay + 1); ctx.lineTo(ax, ay - 9); ctx.closePath(); ctx.fill();
+}
+function drawClassmate(alarmed) {
+  const cx = LAMP_X + st.peerSide * 445;
+  box(cx, 430, 62, 60, 28, C.shirt);
+  box(cx, 360, 13, 14, 4, C.skin);
+  circ(cx, 318, 36, C.skin);
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, 316, 37, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = C.hair; ctx.fillRect(cx - 40, 276, 80, 30); ctx.restore();
+  circ(cx - 12, 320, 3.5, C.ink);
+  circ(cx + 12, 320, 3.5, C.ink);
+  if (!alarmed) { box(cx, 338, 8, 2, 1, '#aa5a50'); return; }
+  circ(cx, 339, 7, '#782828');
+  const bx = cx - st.peerSide * 52, by = 262;
+  circ(bx, by, 20, C.red);
+  box(bx, by - 4, 3, 9, 2, C.white);
+  circ(bx, by + 10, 3, C.white);
+}
+function drawFlame(t) {
+  const s = st.alcoholLow ? 0.62 : 1;
+  const Hh = (72 + 5 * Math.sin(t * 0.013) + 3 * Math.sin(t * 0.031)) * s, sway = 4 * Math.sin(t * 0.009) * s;
+  circ(LAMP_X, WICK_TOP_Y - Hh * 0.45, Hh * 0.55, C.flameMid, 0.13);
+  flameShape(LAMP_X, WICK_TOP_Y + 4, Hh, 15 * s, sway, C.flameOut, 0.8);
+  flameShape(LAMP_X, WICK_TOP_Y + 4, Hh * 0.7, 10 * s, sway * 0.7, C.flameMid, 0.67);
+  flameShape(LAMP_X, WICK_TOP_Y + 3, Hh * 0.34, 6 * s, 0, C.flameIn, 0.73);
+}
+function fireSize() {
+  if (!st.fireActive) return 0;
+  return Math.min(1 + Math.min(1, (now() - st.fireStart) / 10000) * 0.6 + st.fireBoost, 2.3);
+}
+function drawFire(t) {
+  const s = fireSize();
+  ctx.fillStyle = C.tableDark; ctx.beginPath(); ctx.ellipse(FIRE_X, TABLE_Y + 3, 56, 6, 0, 0, Math.PI * 2); ctx.fill();
+  for (let i = 0; i < 4; i++) {
+    const off = (i - 1.5) * 22, Hh = (32 + 10 * Math.sin(t * 0.02 + i * 1.7) + (i % 2) * 8) * s, sway = 5 * Math.sin(t * 0.015 + i);
+    flameShape(FIRE_X + off, TABLE_Y + 2, Hh, 11 * Math.min(s, 1.6), sway, C.flameOut, 0.8);
+    flameShape(FIRE_X + off, TABLE_Y + 2, Hh * 0.55, 6 * Math.min(s, 1.6), sway, C.flameMid, 0.73);
+  }
+}
+
+// ---------------- 手持試管的幾何 ----------------
+function hDir() { return {hx:st.dir * Math.cos(TILT), hy:Math.sin(TILT)}; }   // 握把與試管垂直，朝管口那一側的下方
+function heldGeom(E) {
+  const {hx, hy} = hDir(), ux = st.dir * Math.sin(TILT), uy = -Math.cos(TILT);
+  const G = {x:E.x - hx * (HANDLE_LEN - 10), y:E.y - hy * (HANDLE_LEN - 10)};
+  return {G, M:{x:G.x + ux * st.gripD, y:G.y + uy * st.gripD}, B:{x:G.x - ux * (TUBE_L - st.gripD), y:G.y - uy * (TUBE_L - st.gripD)}};
+}
+function clampHand(E) {
+  E = {x:E.x, y:E.y};
+  for (let it = 0; it < 2; it++) {
+    const g = heldGeom(E);
+    const maxY = Math.max(g.B.y + TUBE_R, g.M.y, E.y + 8);
+    if (maxY > TABLE_Y - 2) E.y -= maxY - (TABLE_Y - 2);
+    const minY = Math.min(g.M.y - 70, g.B.y - 20);
+    if (minY < HEADER_H + 4) E.y += (HEADER_H + 4) - minY;
+    const minX = Math.min(g.B.x, g.M.x, E.x) - 20, maxX = Math.max(g.B.x, g.M.x, E.x) + 20;
+    if (minX < 0) E.x -= minX;
+    if (maxX > W) E.x -= maxX - W;
+  }
+  return E;
+}
+function floatFlipPos() {
+  const {hx, hy} = hDir();
+  return {x:clamp(st.handleE.x + hx * 46, 30, W - 30), y:clamp(st.handleE.y + hy * 46, HEADER_H + 30, TABLE_Y - 30)};
+}
+const flipVisible = () => st.holderAttached && (!st.tubeOut || st.drag !== 'tube');
+const flipPos = () => st.tubeOut ? floatFlipPos() : FLIP_BTN;
+function segDist(P, a, b) {
+  const bx = b.x - a.x, by = b.y - a.y, d = bx * bx + by * by;
+  const h = d > 0 ? clamp(((P.x - a.x) * bx + (P.y - a.y) * by) / d, 0, 1) : 0;
+  return Math.hypot(P.x - a.x - bx * h, P.y - a.y - by * h);
+}
+
+// ---------------- 器材位置 ----------------
+function itemHome(it) {
+  if (it === 'cap') return st.capOn ? CAP_ON : {x:st.capX, y:TABLE_Y - 23};
+  return HOME[it];
+}
+function itemBox(it, p) {
+  switch (it) {
+    case 'cap':     return {x:p.x - 30, y:p.y - 28, w:60, h:56};
+    case 'lighter': return {x:p.x - 72, y:p.y - 24, w:150, h:44};
+    case 'bottle':  return {x:p.x - 38, y:p.y - 80, w:76, h:134};
+    case 'cloth':   return {x:p.x - 46, y:p.y - 14, w:92, h:34};
+    case 'beaker':  return {x:p.x - 40, y:p.y - 36, w:76, h:76};
+    case 'holder':  return {x:p.x - 74, y:p.y - 14, w:150, h:30};
+  }
+}
+function drawItem(it, p, dragging) {
+  if (it === 'cap') drawCap(p.x, p.y);
+  else if (it === 'lighter') drawLighter(p.x, p.y, dragging);
+  else if (it === 'bottle') drawBottle(p.x, p.y);
+  else if (it === 'cloth') drawCloth(p.x, p.y);
+  else if (it === 'beaker') drawBeaker(p.x, p.y);
+  else if (it === 'holder') drawHolderLoose(p.x, p.y);
+}
+const grow = (r, dy) => ({x:r.x, y:r.y - dy, w:r.w, h:r.h + dy * 2});
+
+// ---------------- 場景 ----------------
+function drawHeader() {
+  ctx.fillStyle = C.header; ctx.fillRect(0, 0, W, HEADER_H);
+  ctx.font = `700 ${L}px ${FONT}`; ctx.fillStyle = C.white; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('酒精燈加熱實驗', 24, HEADER_H / 2 + 2);
+  if (mode === MODE_PLAY) {
+    button(BTN_STOP, '結束', C.stop, C.white, M);
+    ctx.font = `500 ${M}px ${FONT}`; ctx.fillStyle = C.white; ctx.textAlign = 'right';
+    ctx.fillText(fmtClock(st.finishPending ? st.endMs : elapsed()), 902, HEADER_H / 2 + 2);
+  }
+}
+function drawScene(t) {
+  ctx.fillStyle = C.wall; ctx.fillRect(0, HEADER_H, W, TABLE_Y - HEADER_H);
+  ctx.fillStyle = C.wallLine;
+  for (let y = HEADER_H + 60; y < TABLE_Y; y += 60) ctx.fillRect(0, y, W, 1);
+  drawClassmate(st.peerAlarm);
+  ctx.fillStyle = C.table; ctx.fillRect(0, TABLE_Y, W, H - TABLE_Y);
+  ctx.fillStyle = C.tableTop; ctx.fillRect(0, TABLE_Y, W, 6);
+  ctx.fillStyle = C.tableDark;
+  for (let y = TABLE_Y + 30; y < H; y += 34) ctx.fillRect(0, y, W, 1);
+  drawRackBack();
+  drawLamp();
+  if (st.drag !== 'cap') drawCap(itemHome('cap').x, itemHome('cap').y);
+  for (const it of ['bottle', 'lighter', 'cloth', 'beaker']) if (st.drag !== it) drawItem(it, HOME[it], false);
+  if (!st.holderAttached && st.drag !== 'holder') drawHolderLoose(HOME.holder.x, HOME.holder.y);
+  if (!st.tubeOut) {
+    drawTubeBody({x:RACK_X, y:TUBE_B_Y}, {x:RACK_X, y:TUBE_M_Y});
+    drawTubeFx({x:RACK_X, y:TUBE_B_Y}, {x:RACK_X, y:TUBE_M_Y}, t);
+    box(RACK_X, 339, 22, 5, 2, C.wood);
+    if (st.holderAttached) {
+      drawHolderOn({x:RACK_X, y:TUBE_M_Y + st.gripD}, st.dir * 0.99, 0.05);
+      drawFlipButton(FLIP_BTN.x, FLIP_BTN.y);
+    }
+  }
+  const lbl = (x, s) => text(s, x, 486, S, C.label, 'center');
+  lbl(HOME.bottle.x, '酒精瓶');
+  if (st.drag !== 'lighter') lbl(HOME.lighter.x, '點火器');
+  if (st.drag !== 'cloth') lbl(HOME.cloth.x, '濕抹布');
+  lbl(LAMP_X, st.capOn ? '酒精燈（燈帽）' : '酒精燈');
+  if (!st.holderAttached && st.drag !== 'holder') lbl(HOME.holder.x, '試管夾');
+  lbl(RACK_X, '試管架');
+  lbl(HOME.beaker.x, '水杯');
+  // 會動的部分
+  if (st.lit) drawFlame(t);
+  if (st.fireActive) drawFire(t);
+  if (st.tubeOut) {
+    const g = heldGeom(st.handleE), {hx, hy} = hDir();
+    drawTubeBody(g.B, g.M);
+    drawHolderOn(g.G, hx, hy);
+    drawTubeFx(g.B, g.M, t);
+    if (st.drag !== 'tube') { const f = floatFlipPos(); drawFlipButton(f.x, f.y); }
+  }
+  if (st.drag && st.drag !== 'tube') drawItem(st.drag, st.dragPos, true);
+  if (t < toastUntil) {
+    box(TOAST_R.x + TOAST_R.w / 2, TOAST_R.y + TOAST_R.h / 2, TOAST_R.w / 2, TOAST_R.h / 2, 22, toastColor, 0.93);
+    textMid(toast, TOAST_R.x + TOAST_R.w / 2, TOAST_R.y + TOAST_R.h / 2, M, C.white);
+  }
+}
+
+function renderReady(t) {
+  drawHeader();
+  drawScene(t);
+  box(512, 300, 330, 150, 20, C.black, 0.27);
+  box(512, 296, 326, 146, 20, C.white);
+  text('酒精燈加熱實驗', 512, 168, L, C.ink, 'center', 700);
+  text('把試管裡的水加熱到沸騰，然後安全熄火。', 512, 240, M, C.ink, 'center');
+  text('用滑鼠直接拖曳桌上的器材', 512, 292, S, C.sub, 'center');
+  button(BTN_START, '開始', C.amber, C.ink, L);
+}
+
+function preheatCount() {
+  const e = evs.find(e => e.type === EV.PREHEAT_OK);
+  return e ? e.val : Math.floor((st.sweeps + 1) / 2);
+}
+function summaryRow(y, label, value, col) {
+  box(252, y + 24, 228, 24, 10, C.panel);
+  text(label, 40, y + 6, S, C.sub);
+  text(value, 466, y + 3, M, col, 'right');
+}
+function renderResult() {
+  ctx.fillStyle = C.resultBg; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = C.header; ctx.fillRect(0, 0, W, HEADER_H);
+  ctx.font = `700 ${L}px ${FONT}`; ctx.fillStyle = C.white; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('操作紀錄', 24, HEADER_H / 2 + 2);
+  ctx.font = `500 ${M}px ${FONT}`; ctx.textAlign = 'right';
+  ctx.fillText(st.stopped ? '中途結束' : '完成實驗', W - 24, HEADER_H / 2 + 2);
+
+  box(252, 132, 228, 56, 16, C.header);
+  text('總操作時間', 44, 82, S, '#b0ccc6');
+  text(fmtSec(st.endMs), 44, 110, L, C.white, 'left', 700);
+  const errors = evs.filter(e => evKind(e) === K_ERROR).length;
+  summaryRow(200, '錯誤或危險操作', `${errors} 次`, errors ? C.red : C.ok);
+  const g = st.gripPct;
+  summaryRow(256, '試管夾位置', g >= 0 ? `距管口 ${g}%` : '未使用', (g >= GRIP_MIN && g <= GRIP_MAX) ? C.ok : C.red);
+  const noPre = hasEv(EV.NO_PREHEAT);
+  summaryRow(312, '均勻預熱', !st.everHeated ? '未加熱' : noPre ? '未先預熱' : `來回 ${preheatCount()} 次`, (st.everHeated && !noPre) ? C.ok : C.red);
+  summaryRow(368, '加熱到沸騰', st.boiled ? fmtSec(st.boilMs - st.firstHeatMs) : '未沸騰', st.boiled ? C.ink : C.red);
+
+  box(252, 494, 228, 66, 12, C.panel);
+  text('起火狀況處理', 40, 430, S, C.sub);
+  if (!st.fireOccurred) text('這次沒有發生', 40, 462, M, C.sub);
+  else if (st.fireOutAt) {
+    const a = fmtSec(st.fireResponse ? st.fireResponse - st.fireStart : 0), b = fmtSec(st.fireOutAt - st.fireStart);
+    text(`反應 ${a}，撲滅 ${b}`, 40, 458, M, C.ink);
+    text(st.fireUsedWater ? '先用水（錯誤），再用濕抹布' : '直接用濕抹布（正確）', 40, 500, S, st.fireUsedWater ? C.red : C.ok);
+  } else text('火焰未撲滅', 40, 462, M, C.red);
+
+  box(757, 290, 237, 210, 16, C.panel);
+  text('操作順序與時間', 540, 84, S, C.ink);
+  const PER = 10, pages = Math.max(1, Math.ceil(evs.length / PER));
+  if (resultPage >= pages) resultPage = pages - 1;
+  for (let k = 0; k < PER; k++) {
+    const i = resultPage * PER + k;
+    if (i >= evs.length) break;
+    const y = 120 + k * 38, e = evs[i], kd = evKind(e);
+    if (k % 2 === 0) { ctx.fillStyle = '#e2eae6'; ctx.fillRect(532, y, 450, 38); }
+    const col = kd === K_ERROR ? C.red : kd === K_PROBLEM ? C.problem : kd === K_INFO ? C.sub : C.ink;
+    text(fmtClock(e.t), 544, y + 1, S, C.sub);
+    text(evText(e), 644, y + 1, S, col);
+  }
+  if (pages > 1) {
+    button(PG_PREV, '上頁', resultPage > 0 ? C.white : C.panel, resultPage > 0 ? C.ink : C.sub, M);
+    button(PG_NEXT, '下頁', resultPage < pages - 1 ? C.white : C.panel, resultPage < pages - 1 ? C.ink : C.sub, M);
+  }
+  button(BTN_RESTART, '重新開始', C.amber, C.ink, M);
+}
+
+// ---------------- 遊戲流程 ----------------
+function startGame() {
+  st = {
+    hints:opt.hints.checked, progress:opt.progress.checked, fireEvent:opt.fire.checked,
+    alcoholLow:Math.random() * 100 < +opt.low.value, peerSide:Math.random() < 0.5 ? 1 : -1,
+    lit:false, capOn:true, capX:600, holderAttached:false, gripD:0, gripPct:-1, dir:1,
+    tubeOut:false, handleE:{x:0, y:0}, prevE:{x:0, y:0}, grabOff:{x:0, y:0},
+    temp:25, boiled:false, heatingNow:false, everHeated:false, firstHeatMs:0, boilMs:0,
+    sweeps:0, lastSide:0, stillHeatMs:0, afterBoilMs:0,
+    preheatDecided:false, preheatMsgShown:false, overheatLogged:false, peerLogged:false, peerAlarm:false,
+    firePending:false, fireActive:false, fireOccurred:false, fireUsedWater:false,
+    fireAt:0, fireStart:0, fireResponse:0, fireOutAt:0, fireBoost:0,
+    drag:null, dragPos:{x:0, y:0}, grabDx:0, grabDy:0,
+    finishPending:false, finishAt:0, endMs:0, stopped:false
+  };
+  evs = []; lastEvTime = {}; resultPage = 0; toastUntil = 0;
+  document.getElementById('rec').hidden = true;
+  mode = MODE_PLAY;
+  startMs = now();
+  logEv(EV.START);
+}
+
+function buildCsv() {
+  const kn = ['一般', '錯誤', '狀況', '資訊'];
+  const rows = ['時間ms,性質,操作'].concat(evs.map(e => `${Math.round(e.t)},${kn[evKind(e)]},${evText(e)}`));
+  rows.push('', `總時間ms,${Math.round(st.endMs)}`, `試管夾位置%,${st.gripPct}`, `預熱來回次數,${preheatCount()}`);
+  rows.push(`開始時酒精不足,${st.alcoholLow ? '是' : '否'}`);
+  if (st.fireOccurred) {
+    rows.push(`起火反應ms,${Math.round(st.fireResponse ? st.fireResponse - st.fireStart : 0)}`);
+    rows.push(`起火撲滅ms,${st.fireOutAt ? Math.round(st.fireOutAt - st.fireStart) : '未撲滅'}`);
+    rows.push(`用水澆火,${st.fireUsedWater ? '是' : '否'}`);
+  }
+  return rows.join('\n');
+}
+
+function endGame(byStop) {
+  st.stopped = byStop;
+  if (byStop) { st.endMs = elapsed(); logEv(EV.STOPPED); }
+  st.drag = null;
+  mode = MODE_RESULT;
+  resultPage = 0;
+  document.getElementById('csv').value = buildCsv();
+  document.getElementById('copied').textContent = '';
+  document.getElementById('rec').hidden = false;
+}
+
+function noteFireResponse() { if (st.fireActive && !st.fireResponse) st.fireResponse = now(); }
+
+function pickItem(it, x, y) {
+  const p = itemHome(it);
+  if (it === 'cap' && st.capOn) logEv(EV.CAP_OFF);
+  if (it === 'cloth' && st.fireActive) { logEv(EV.FIRE_CLOTH_PICK); noteFireResponse(); }
+  if (it === 'beaker' && st.fireActive) noteFireResponse();
+  if (it === 'cap') st.capOn = false;
+  st.drag = it;
+  st.dragPos = {x:p.x, y:p.y};
+  st.grabDx = p.x - x; st.grabDy = p.y - y;
+}
+
+// 滑鼠按下的位置對應到哪個操作（不改變狀態，用來決定游標與按下時的動作）
+function targetAt(x, y) {
+  const P = {x, y};
+  if (mode === MODE_READY) return hit(BTN_START, x, y) ? {kind:'start'} : null;
+  if (mode === MODE_RESULT) {
+    const pages = Math.max(1, Math.ceil(evs.length / 10));
+    if (pages > 1 && hit(PG_PREV, x, y) && resultPage > 0) return {kind:'prev'};
+    if (pages > 1 && hit(PG_NEXT, x, y) && resultPage < pages - 1) return {kind:'next'};
+    if (hit(BTN_RESTART, x, y)) return {kind:'restart'};
+    return null;
+  }
+  if (st.finishPending) return null;
+  if (hit(BTN_STOP, x, y)) return {kind:'stop'};
+  if (flipVisible() && dist(P, flipPos()) < 30) return {kind:'flip'};
+  if (st.tubeOut) {
+    const g = heldGeom(st.handleE);
+    if (segDist(P, g.B, g.M) < 34 || segDist(P, g.G, st.handleE) < 34) return {kind:'regrab'};
+  }
+  if (hit(itemBox('cap', itemHome('cap')), x, y)) return {kind:'item', it:'cap'};
+  for (const it of ['lighter', 'bottle', 'cloth', 'beaker'])
+    if (hit(grow(itemBox(it, HOME[it]), 8), x, y)) return {kind:'item', it};
+  if (!st.holderAttached && hit(grow(itemBox('holder', HOME.holder), 10), x, y)) return {kind:'item', it:'holder'};
+  if (!st.tubeOut) {
+    const tubeR = {x:RACK_X - 24, y:TUBE_M_Y - 10, w:48, h:TUBE_B_Y - TUBE_M_Y + 30};
+    let onHandle = false;
+    if (st.holderAttached) {
+      const gy = TUBE_M_Y + st.gripD;
+      const hr = st.dir > 0 ? {x:RACK_X, y:gy - 22, w:HANDLE_LEN + 10, h:44} : {x:RACK_X - HANDLE_LEN - 10, y:gy - 22, w:HANDLE_LEN + 10, h:44};
+      onHandle = hit(hr, x, y);
+    }
+    if (hit(tubeR, x, y) || onHandle) return {kind:'rackTube'};
+  }
+  if (st.lit && x > LAMP_X - 64 && x < LAMP_X + 64 && y > 370 && y < TABLE_Y) return {kind:'litLamp'};
+  return null;
+}
+
+function onPress(x, y) {
+  const tg = targetAt(x, y);
+  if (!tg) return;
+  const P = {x, y};
+  switch (tg.kind) {
+    case 'start': startGame(); break;
+    case 'prev': resultPage--; break;
+    case 'next': resultPage++; break;
+    case 'restart': mode = MODE_READY; st = {...st, drag:null}; break;
+    case 'stop': endGame(true); break;
+    case 'flip':
+      if (st.tubeOut) {                                     // 試管底部不動，管口和握把換到另一側
+        const B = heldGeom(st.handleE).B;
+        st.dir = -st.dir;
+        const {hx, hy} = hDir(), ux = st.dir * Math.sin(TILT), uy = -Math.cos(TILT);
+        const G2 = {x:B.x + ux * (TUBE_L - st.gripD), y:B.y + uy * (TUBE_L - st.gripD)};
+        st.handleE = clampHand({x:G2.x + hx * (HANDLE_LEN - 10), y:G2.y + hy * (HANDLE_LEN - 10)});
+        st.prevE = {...st.handleE};
+      } else st.dir = -st.dir;
+      logEv(EV.FLIP);
+      break;
+    case 'regrab':
+      st.drag = 'tube';
+      st.grabOff = {x:st.handleE.x - P.x, y:st.handleE.y - P.y};
+      break;
+    case 'item': pickItem(tg.it, x, y); break;
+    case 'rackTube': {
+      if (!st.holderAttached) { logEv(EV.HAND_TUBE, 0, 3000); showToast('請用試管夾拿試管'); break; }
+      const {hx, hy} = hDir(), G = {x:RACK_X, y:TUBE_M_Y + st.gripD};
+      st.handleE = clampHand({x:G.x + hx * (HANDLE_LEN - 10), y:G.y + hy * (HANDLE_LEN - 10)});
+      st.prevE = {...st.handleE};
+      st.grabOff = {x:st.handleE.x - P.x, y:st.handleE.y - P.y};
+      st.tubeOut = true; st.drag = 'tube'; st.lastSide = 0;
+      logEv(EV.PICK_TUBE);
+      break;
+    }
+    case 'litLamp': logEv(EV.MOVE_LIT_LAMP, 0, 3000); showToast('不可移動燃燒中的酒精燈'); break;
+  }
+}
+
+function onMove(x, y) {
+  if (st.drag === 'tube') { st.handleE = clampHand({x:x + st.grabOff.x, y:y + st.grabOff.y}); return; }
+  if (!st.drag) return;
+  const halfH = itemBox(st.drag, itemHome(st.drag)).h / 2;
+  st.dragPos.x = clamp(x + st.grabDx, 40, W - 40);
+  st.dragPos.y = clamp(y + st.grabDy, HEADER_H + halfH, TABLE_Y - halfH + 10);
+  if (st.drag === 'lighter' && !st.lit && !st.capOn) {        // 點火器的火焰碰到燈芯就點燃
+    if (dist({x:st.dragPos.x + 70, y:st.dragPos.y}, {x:LAMP_X, y:WICK_TOP_Y}) < 28) {
+      st.lit = true;
+      logEv(EV.LIGHT);
+      if (st.alcoholLow) logEv(EV.LIGHT_LOW);
+    }
+  }
+}
+
+function onRelease() {
+  const it = st.drag, p = st.dragPos;
+  st.drag = null;
+  if (it === 'tube') {
+    const g = heldGeom(st.handleE);
+    if (dist(g.G, {x:RACK_X, y:TUBE_M_Y + st.gripD}) < 95 || (Math.abs(g.B.x - RACK_X) < 60 && g.B.y > 300)) {
+      st.tubeOut = false; st.heatingNow = false; st.peerAlarm = false;
+      logEv(EV.PLACE_TUBE);
+    }
+    return;                                                  // 其他位置：試管停在原處
+  }
+  if (it === 'cap') {
+    if (dist(p, CAP_ON) < 55) {
+      st.capOn = true;
+      if (st.lit) { st.lit = false; logEv(EV.EXTINGUISH); } else logEv(EV.CAP_ON);
+    } else {
+      st.capOn = false;
+      st.capX = clamp(p.x, 340, 660);
+      if (Math.abs(st.capX - LAMP_X) < 80) st.capX = LAMP_X + (st.capX < LAMP_X ? -80 : 80);
+    }
+  } else if (it === 'bottle') {
+    if (!st.capOn && dist({x:p.x, y:p.y - 72}, {x:LAMP_X, y:378}) < 64) {
+      if (st.lit) { logEv(EV.REFILL_LIT); showToast('燃燒中不可添加酒精'); }
+      else if (st.alcoholLow) { st.alcoholLow = false; logEv(EV.REFILL); }
+    }
+  } else if (it === 'cloth') {
+    if (st.fireActive && Math.abs(p.x - FIRE_X) < 90 && p.y > TABLE_Y - 110) {
+      st.fireActive = false; st.fireOutAt = now(); logEv(EV.FIRE_OUT);
+    }
+  } else if (it === 'beaker') {
+    if (st.fireActive && Math.abs(p.x - FIRE_X) < 90 && p.y > TABLE_Y - 130) {
+      st.fireUsedWater = true;
+      st.fireBoost = Math.min(st.fireBoost + 0.6, 1.2);
+      logEv(EV.FIRE_WATER);
+      showToast('酒精起火不能用水澆');
+    }
+  } else if (it === 'holder') {
+    const jaw = {x:p.x + 62, y:p.y};
+    if (Math.abs(jaw.x - RACK_X) < 36 && jaw.y > TUBE_M_Y + 6 && jaw.y < TUBE_B_Y - 10) {
+      st.holderAttached = true;
+      st.gripD = Math.trunc(jaw.y - TUBE_M_Y);
+      st.gripPct = Math.trunc(st.gripD * 100 / TUBE_L);
+      st.dir = 1;
+      logEv(EV.HOLDER_ON, st.gripPct);
+    }
+  }
+}
+
+// 每一幀更新加熱、預熱、起火等狀態
+function updateSim(t, dt) {
+  if (st.tubeOut) {
+    const g = heldGeom(st.handleE), len = dist(g.B, g.M);
+    const Wp = {x:g.B.x + (g.M.x - g.B.x) / len * 30, y:g.B.y + (g.M.y - g.B.y) / len * 30};   // 液體部分
+    const speed = dist(st.handleE, st.prevE) * 1000 / Math.max(dt, 1);
+    st.prevE = {...st.handleE};
+    const nearBand = Math.abs(Wp.y - HEAT_PT.y) < 52 && Math.abs(Wp.x - HEAT_PT.x) < 85;
+    st.heatingNow = st.lit && dist(Wp, HEAT_PT) < 36;
+    if (st.heatingNow && !st.everHeated) {
+      st.everHeated = true; st.firstHeatMs = elapsed(); logEv(EV.HEAT_START);
+      if (st.fireEvent && !st.fireOccurred) { st.firePending = true; st.fireAt = t + 3000 + Math.random() * 2500; }
+    }
+    if (st.lit && nearBand) {                                  // 來回經過火焰的次數
+      const dx = Wp.x - HEAT_PT.x, side = dx > 9 ? 1 : dx < -9 ? -1 : 0;
+      if (side) { if (st.lastSide && side !== st.lastSide) st.sweeps++; st.lastSide = side; }
+    }
+    if (st.heatingNow && speed < 80) st.stillHeatMs += dt; else st.stillHeatMs = 0;
+    if (!st.preheatMsgShown && st.sweeps >= 2 && !hasEv(EV.NO_PREHEAT)) {
+      st.preheatMsgShown = true; showProgress('預熱完成，可以集中加熱試管底部');
+    }
+    if (!st.preheatDecided && st.everHeated && st.stillHeatMs > 1200) {   // 停下來集中加熱時判斷
+      st.preheatDecided = true;
+      if (st.sweeps >= 2) logEv(EV.PREHEAT_OK, Math.floor((st.sweeps + 1) / 2)); else logEv(EV.NO_PREHEAT);
+    }
+    st.peerAlarm = st.lit && nearBand && st.dir === st.peerSide;
+    if (st.peerAlarm && !st.peerLogged) { st.peerLogged = true; logEv(EV.MOUTH_TO_PEER); showToast('管口不可朝向別人'); }
+  } else { st.heatingNow = false; st.peerAlarm = false; }
+
+  const sec = dt / 1000;
+  if (st.heatingNow) st.temp += 9 * sec; else if (st.temp > 25) st.temp -= 1.2 * sec;
+  if (st.temp > 100) st.temp = 100;
+  if (st.temp >= 100 && !st.boiled) {
+    st.boiled = true; st.boilMs = elapsed(); logEv(EV.BOIL);
+    showProgress('水已沸騰，加熱完成！請熄滅酒精燈');
+  }
+  if (st.boiled && st.heatingNow) {
+    st.afterBoilMs += dt;
+    if (st.afterBoilMs > 6000 && !st.overheatLogged) { st.overheatLogged = true; logEv(EV.OVERHEAT); }
+  }
+  if (st.firePending && !st.fireActive && st.lit && t >= st.fireAt) {
+    st.firePending = false; st.fireActive = true; st.fireOccurred = true; st.fireStart = t; logEv(EV.FIRE);
+  }
+  if (!st.finishPending && st.boiled && !st.lit && !st.fireActive && !st.drag) {
+    st.finishPending = true; st.finishAt = t + 1500; st.endMs = elapsed(); logEv(EV.FINISH);
+  }
+  if (st.finishPending && t >= st.finishAt) endGame(false);
+}
+
+// ---------------- 輸入：滑鼠、觸控筆、手指 ----------------
+let down = false;
+function toLogical(e) {
+  const r = cv.getBoundingClientRect();
+  return {x:(e.clientX - r.left) / r.width * W, y:(e.clientY - r.top) / r.height * H};
+}
+function updateCursor(p) {
+  if (st.drag) { cv.style.cursor = 'grabbing'; return; }
+  const tg = targetAt(p.x, p.y);
+  cv.style.cursor = !tg ? 'default' : (['item', 'regrab', 'rackTube'].includes(tg.kind) ? 'grab' : tg.kind === 'litLamp' ? 'not-allowed' : 'pointer');
+}
+cv.addEventListener('pointerdown', e => {
+  if (e.button !== undefined && e.button > 0) return;
+  e.preventDefault();
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  down = true;
+  const p = toLogical(e);
+  onPress(p.x, p.y);
+  updateCursor(p);
+});
+cv.addEventListener('pointermove', e => {
+  const p = toLogical(e);
+  if (down && mode === MODE_PLAY && st.drag) onMove(p.x, p.y);
+  updateCursor(p);
+});
+const release = e => {
+  if (!down) return;
+  down = false;
+  if (mode === MODE_PLAY && st.drag) onRelease();
+  updateCursor(toLogical(e));
+};
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+
+document.getElementById('copy').addEventListener('click', async () => {
+  const ta = document.getElementById('csv'), msg = document.getElementById('copied');
+  try { await navigator.clipboard.writeText(ta.value); msg.textContent = '已複製，可以貼到 Excel'; }
+  catch (err) { ta.focus(); ta.select(); msg.textContent = '請按 Ctrl+C 複製已選取的文字'; }
+});
+
+// ---------------- 畫面大小與主迴圈 ----------------
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+}
+const ro = new ResizeObserver(resize);
+ro.observe(cv);
+resize();
+
+// 開始畫面的佈景
+st = {alcoholLow:false, peerSide:1, lit:false, capOn:true, capX:600, holderAttached:false, gripD:0, dir:1,
+      tubeOut:false, temp:25, peerAlarm:false, fireActive:false, drag:null};
+
+let last = now();
+function frame() {
+  const t = now(), dt = Math.min(t - last, 100);
+  last = t;
+  if (mode === MODE_PLAY) updateSim(t, dt);
+  ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (mode === MODE_READY) renderReady(t);
+  else if (mode === MODE_PLAY) { drawHeader(); drawScene(t); }
+  else renderResult();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
